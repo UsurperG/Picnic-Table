@@ -1,0 +1,160 @@
+{
+  "id": "custom.scenery_large.picnic_table4_plastic_sync_9c9261c3a026",
+  "authors": [
+    "UsurperG"
+  ],
+  "version": "1.0.1",
+  "sourceGame": "custom",
+  "objectType": "scenery_large",
+  "properties": {
+    "price": 8,
+    "removalPrice": 0,
+    "cursor": "CURSOR_BENCH_DOWN",
+    "sceneryGroup": "rct2.scenery_group.scgpathx",
+    "tiles": [
+      {
+        "x": 0,
+        "y": 0,
+        "z": 0,
+        "clearance": 4,
+        "corners": 0,
+        "walls": 1,
+        "hasSupports": false
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "z": 0,
+        "clearance": 8,
+        "corners": 0,
+        "walls": 1,
+        "hasSupports": false
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "z": 16,
+        "clearance": 4,
+        "corners": 0,
+        "walls": 1,
+        "hasSupports": false
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "z": 16,
+        "clearance": 4,
+        "corners": 0,
+        "walls": 1,
+        "hasSupports": false
+      }
+    ]
+  },
+  "images": [
+    {
+      "path": "images/plastic-0.png",
+      "x": -14,
+      "y": 30
+    },
+    {
+      "path": "images/plastic-1.png",
+      "x": -13,
+      "y": 29
+    },
+    {
+      "path": "images/plastic-2.png",
+      "x": -14,
+      "y": 30
+    },
+    {
+      "path": "images/plastic-3.png",
+      "x": -13,
+      "y": 29
+    },
+    {
+      "path": "images/plastic-native-0-0.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-0-1.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-0-2.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-0-3.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-1-0.png",
+      "x": -15,
+      "y": 6
+    },
+    {
+      "path": "images/plastic-native-1-1.png",
+      "x": -12,
+      "y": 6
+    },
+    {
+      "path": "images/plastic-native-1-2.png",
+      "x": -15,
+      "y": 6
+    },
+    {
+      "path": "images/plastic-native-1-3.png",
+      "x": -12,
+      "y": 6
+    },
+    {
+      "path": "images/plastic-native-2-0.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-2-1.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-2-2.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-2-3.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-3-0.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-3-1.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-3-2.png",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "path": "images/plastic-native-3-3.png",
+      "x": 0,
+      "y": 0
+    }
+  ],
+  "strings": {
+    "name": {
+      "en-GB": "Plastic Picnic Table"
+    }
+  }
+}
