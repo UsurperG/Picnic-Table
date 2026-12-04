@@ -1,7 +1,7 @@
-// 기본 장식 창의 설치와 회전을 사용하고 손님의 실제 착석은 게임의 벤치 로직에 맡긴다.
+// The scenery window handles placement and rotation; native benches handle seating.
 var PicnicTable = (function () {
     "use strict";
-    // 멀미 착석과 통행은 게임 설정에서 선택하며 공원에 저장된 값을 우선한다.
+    // Park settings take precedence for nausea-only seating and through traffic.
     var settings={allowNauseaOnly:false,allowGuestTransit:false,allowStaffTransit:false};
     var IDS = {
         marker:"custom.scenery_large.picnic_table4", seat:"rct2.footpath_item.bench1",
@@ -10,10 +10,10 @@ var PicnicTable = (function () {
     };
     var TYPES={marker:"large_scenery",seat:"footpath_addition",access:"banner",surface:"footpath_surface",railings:"footpath_railings"};
     var ALLOCATOR="custom.footpath_banner.picnic_access_network";
-    // 기존 네 종류의 저장 순서는 유지하고 사용자가 지정한 그림의 재질 변형을 뒤에 추가한다.
+    // Keep the first four styles in save order so existing parks retain the right tables.
     var VARIANTS=[IDS.marker,"custom.scenery_large.picnic_table4_round","custom.scenery_large.picnic_table4_beach","custom.scenery_large.picnic_table4_log",
         "custom.scenery_large.picnic_table4_plastic","custom.scenery_large.picnic_table4_space","custom.scenery_large.picnic_table4_stone","custom.scenery_large.picnic_table4_medieval"];
-    // 배포 도구가 그림과 정의의 해시로 채운다. 이전 그림이 설치된 참가자도 새 전송용 식별자를 자동으로 받는다.
+    // The release tool derives this ID from the artwork and object definitions so older installs can receive updated network assets.
     var TRANSFER_VARIANTS=["custom.scenery_large.picnic_table4_sync_fac1a4eba6f2","custom.scenery_large.picnic_table4_round_sync_3c5f2435e6e1","custom.scenery_large.picnic_table4_beach_sync_534838040527","custom.scenery_large.picnic_table4_log_sync_57db44343a03","custom.scenery_large.picnic_table4_plastic_sync_9c9261c3a026","custom.scenery_large.picnic_table4_space_sync_03131a21966c","custom.scenery_large.picnic_table4_stone_sync_6c8b1b37b05c","custom.scenery_large.picnic_table4_medieval_sync_152cc0203958"];
     var LEGACY_DAMAGED=VARIANTS.map(function(id){return id+"_damaged";});
     var LEGACY_VARIANTS=VARIANTS.map(function(id){return id.replace("scenery_large","scenery_small");});
@@ -29,7 +29,7 @@ var PicnicTable = (function () {
     var ready=false,multiplayerClock=false,runtime=null,events=[],pickups={},flushRequested=false;
     var bannerPreviews={},previewScanNeeded=true,hostPrepared=false;
     function reindexStaffCells(){
-        // 테이블과 실제 출입 보도를 칸별로 합치고 겹친 높이는 같은 칸의 목록에 넣어 중복 조회를 피한다.
+        // Group tables and entrances by tile; keep separate heights in the same entry to avoid duplicate lookups.
         staffCells={};
         function add(p){var k=p.x+":"+p.y,cell=staffCells[k];
             if(!cell)cell=staffCells[k]={x:p.x,y:p.y,heights:[]};
@@ -38,14 +38,14 @@ var PicnicTable = (function () {
         tables.forEach(function(t){add(t);(t.entries||[]).forEach(add);});
     }
     function nearbyStaff(){
-        // 공원 전체 직원 목록 대신 대상 칸의 같은 높이에 있는 직원만 모은다.
+        // Look up staff on the affected tile and at the matching height rather than scanning the park.
         var people={};
         Object.keys(staffCells).forEach(function(k){var cell=staffCells[k];
             map.getAllEntitiesOnTile("staff",{x:cell.x*32,y:cell.y*32}).forEach(function(s){
                 if(s.type==="staff"&&cell.heights.some(function(z){return Math.abs(s.z-z)<8;}))people[s.id]=s;
             });
         });
-        // 이미 맡은 우회와 청소 복귀는 대상 칸을 벗어나도 해당 직원 번호만 추적하여 끝까지 처리한다.
+        // Track active staff detours and cleaning returns by ID after they leave the tile.
         [staffRoutes,staffCleaning].forEach(function(records){Object.keys(records).forEach(function(id){
             if(people[id])return;
             var s=map.getEntity(Number(id));
@@ -53,11 +53,11 @@ var PicnicTable = (function () {
             else {delete staffRoutes[id];delete staffCleaning[id];delete staffSafe[id];}
         });});
         Object.keys(staffSafe).forEach(function(id){if(!people[id])delete staffSafe[id];});
-        // 지도에 저장된 엔티티 순서가 달라도 멀티 참가자의 처리 순서는 같게 유지한다.
+        // Use the same processing order on every client, regardless of saved entity order.
         return Object.keys(people).map(Number).sort(function(a,b){return a-b;}).map(function(id){return people[id];});
     }
     function multiplayer(){return network.mode!=="none";}
-    // 이미 정해진 요소를 고치는 보조 액션은 같은 틱에서 실행한다. 읽기 전용 콜백 밖에서 후속 지도를 고친다.
+    // Apply follow-up edits in the same tick but outside read-only callbacks.
     function internalAction(name,args,callback){
         if(!multiplayer()){context.executeAction(name,args,callback);return;}
         var result=null;
@@ -65,7 +65,7 @@ var PicnicTable = (function () {
         if(!result)throw new Error("Picnic Table: internal action did not complete synchronously.");
         if(callback)callback(result);
     }
-    // 화면 회전과 로컬 타이머 대신 저장 공원의 공통 틱을 사용한다. 싱글 공원을 서버로 열 때 남은 대기 시간도 보존한다.
+    // Use the shared park tick so camera angle and local timers cannot desync remaining waits.
     function sharedClock(){
         if(!multiplayer())return;
         if(!multiplayerClock){
@@ -77,8 +77,8 @@ var PicnicTable = (function () {
         }
         ticks=date.ticksElapsed;
     }
-    // 중도 접속 지도에 예약, 복귀, 청소 경로와 아직 처리하지 않은 건축 이벤트를 함께 넣는다.
-    // 저장소의 객체 참조를 갱신해 매 틱 디스크에 설정 파일을 쓰지 않는다.
+    // Save reservations, return routes, cleaning routes, and pending construction events for late joiners.
+    // Update the storage object in place rather than writing settings to disk every tick.
     function snapshot(){
         if(!multiplayer()||!ready)return;
         var storage=context.getParkStorage("Picnic Table 4");
@@ -98,7 +98,7 @@ var PicnicTable = (function () {
         externalPickup=saved.externalPickup;pickups=saved.pickups;refundDue=saved.refundDue;events=saved.events;
         ready=true;multiplayerClock=true;reindexTables();dirty=true;save();return true;
     }
-    // 내부 정산과 초기화는 서버만 요청하며 공원 옵션은 서버 또는 공원 설정 권한을 가진 사람만 바꾼다.
+    // Only the server can request internal updates; park options also allow players with park settings permission.
     function hostQuery(e){return !multiplayer()||e.player===0?{cost:0}:{error:1,errorTitle:"Picnic Table",errorMessage:"Only the server can run this action."};}
     function canConfigure(id){
         if(!multiplayer()||id===0)return true;
@@ -125,13 +125,13 @@ var PicnicTable = (function () {
         flushRequested=true;
         context.executeAction("picnic-table-flush",{},function(){flushRequested=false;});
     }
-    // 출입 제어는 기본 오브젝트로 처리하여 방장에게만 설치된 추가 파일을 나중에 불러오지 않는다.
+    // Use native objects for access control so clients do not need host-only files later.
     function submitGuard(g,k){
         if(network.mode!=="server")return;
         context.executeAction("picnic-table-guard",{key:k||guardKey(g)});
     }
-    // 화면마다 다른 임시 표지 번호가 실제 출입 표지 번호 배정에 영향을 주지 않도록 원작처럼 먼저 회수한다.
-    // 미리보기만 화면별 기록으로 관리하고 실제 좌석과 공원 저장에는 포함하지 않는다.
+    // Reclaim preview sign IDs before allocating real ones to keep numbering consistent across clients.
+    // Preview state is local to each view and is never saved as real seating.
     function rememberBannerPreview(e){
         if(!(e.args.flags&GHOST)||e.result.error||typeof e.result.bannerIndex!=="number")return;
         var removals={bannerplace:"bannerremove",wallplace:"wallremove",largesceneryplace:"largesceneryremove"},name=removals[e.action];
@@ -142,7 +142,7 @@ var PicnicTable = (function () {
     function clearBannerPreviews(){
         if(previewScanNeeded){
             previewScanNeeded=false;
-            // 플러그인을 다시 불러오기 전에 이미 떠 있던 미리보기도 한 번만 읽어 초기 기록에 포함한다.
+            // Index previews already visible when the plugin reloads.
             for(var y=1;y<map.size.y-1;y++)for(var x=1;x<map.size.x-1;x++)map.getTile(x,y).elements.forEach(function(p){
                 if(!p.isGhost||typeof p.bannerIndex!=="number"||(p.type==="large_scenery"&&p.sequence!==0))return;
                 var name=p.type==="banner"?"bannerremove":p.type==="wall"?"wallremove":p.type==="large_scenery"?"largesceneryremove":null;
@@ -177,7 +177,7 @@ var PicnicTable = (function () {
         var old=objectManager.getAllObjects("banner").filter(function(o){return o.identifier===ALLOCATOR;})[0];
         if(old){
             clearBannerPreviews();
-            // 이전 멀티 버전에서 설치 도중 저장한 출입 표지는 원작 정의로 옮긴 뒤 내부 항목을 내린다.
+            // Migrate access signs saved during placement by older multiplayer versions to the native definition.
             for(var y=1;y<map.size.y-1;y++)for(var x=1;x<map.size.x-1;x++)map.getTile(x,y).elements.forEach(function(p){
                 if(p.type!=="banner"||p.isGhost||p.object!==old.index)return;
                 p.object=objects.access;p.isNoEntry=true;
@@ -197,7 +197,7 @@ var PicnicTable = (function () {
             if(!p.isGhost)used[p.object]=true;
             else if(p.sequence===0)internalAction("largesceneryremove",{x:x*32,y:y*32,z:p.baseZ,direction:p.direction,tileIndex:0,flags:104});
         });
-        // 실제로 쓰이지 않는 이전 정의만 내려 설치 창에 같은 테이블이 두 번 나오지 않게 한다.
+        // Unload only unused legacy definitions so the placement menu does not show duplicates.
         objectManager.getAllObjects("large_scenery").forEach(function(o){
             if(objects.alternates[o.index]!==undefined&&!used[o.index]){objectManager.unload(o.identifier);delete objects.alternates[o.index];}
         });
@@ -205,22 +205,22 @@ var PicnicTable = (function () {
     function prepareHostObjects(){
         if(network.mode!=="server"||hostPrepared)return true;
         var research=park.research,before={stage:research.stage,progress:research.progress};
-        // 최초 접속의 오브젝트 목록 협상보다 먼저 준비한다. 이미 연결된 참가자가 있을 때는 다시 로드하지 않는다.
+        // Prepare objects before the first connection negotiates its object list; do not reload with clients connected.
         if(!loadObjects()){console.log("Picnic Table: install all table .parkobj files and restart OpenRCT2.");return false;}
         hostPrepared=true;context.executeAction("picnic-table-init",{research:before});return true;
     }
-    // 두 원본 그림의 좌판 높이가 달라 화면 방향별 좌표를 따로 맞추고 같은 논리 좌석을 유지한다.
-    // 좌측 그림의 아래 두 손님은 화면에서 오른쪽 한 도트와 아래 한 도트를 추가로 옮긴다.
+    // The two seat sprites have different heights, so apply view-specific offsets without changing the logical seats.
+    // In the left-facing sprite, move the lower two guests one pixel right and one down.
     var VIEW_SEATS=[[[12,13],[12,21],[26,13],[26,20]],[[14,25],[22,25],[12,12],[21,12]],
         [[26,20],[26,13],[12,21],[12,13]],[[21,12],[12,12],[22,25],[14,25]]];
-    // 통행 허용은 기존 일반 보도를 사용하며 길 밖 좌석을 새 보도 통로로 만들지 않는다.
+    // Allow through traffic only on existing paths; off-path seats must not become shortcuts.
     function guestPassage(t){return settings.allowGuestTransit&&!t.offPath;}
-    // 표시 이름이 바뀌어도 기존 공원 설정과 좌석 기록은 같은 저장 공간을 사용한다.
+    // Keep the storage key stable when the display name changes.
     function loadSettings(){
         var saved=context.getParkStorage("Picnic Table 4").get("settingsV1",{})||{};
         Object.keys(settings).forEach(function(k){if(typeof saved[k]==="boolean")settings[k]=saved[k];});
     }
-    // 설정 변경도 게임 액션 안에서 처리하여 일시 정지 중 출입 표지와 저장값을 안전하게 갱신한다.
+    // Use a game action for settings changes so signs and saved values update safely while paused.
     function changeSetting(a){
         settings[a.key]=a.value;
         if(a.key==="allowGuestTransit"&&a.value)Object.keys(outgoing).forEach(function(id){
@@ -250,14 +250,14 @@ var PicnicTable = (function () {
         ui.openWindow({classification:"picnic-table-settings",title:"Picnic Table Settings",width:300,height:124,widgets:widgets});
     }
     function key(t){return t.x+":"+t.y+":"+t.z;}
-    // 테이블 수가 많아도 착석 손님과 직원의 위치를 전체 목록 검색 없이 바로 찾는다.
+    // Index seated guests and staff by tile to avoid scanning full lists for each table.
     function reindexTables(){
         tableByKey={};tablesByCell={};
         tables.forEach(function(t){tableByKey[key(t)]=t;var cell=t.x+":"+t.y;(tablesByCell[cell]||(tablesByCell[cell]=[])).push(t);});
         reindexStaffCells();
     }
-    // 지도 확장·축소와 위치 이동은 엔진이 요소를 옮긴 뒤 관리 좌표도 함께 갱신한다.
-    // 좌석 번호와 예약은 유지하고 지도 밖으로 잘린 기록 및 경로 캐시만 버린다.
+    // Update tracked coordinates after the engine moves elements during a map resize or shift.
+    // Keep seat IDs and reservations; discard cropped records and cached routes.
     function resizeMap(a){
         var dx=a.shiftX||0,dy=a.shiftY||0,keys={};
         function shifted(p){return p?{x:p.x+dx,y:p.y+dy,z:p.z}:null;}
@@ -279,12 +279,12 @@ var PicnicTable = (function () {
     function guardKey(g){return key(g)+":"+g.direction;}
     function valid(t){return t.x>=1&&t.y>=1&&t.x<map.size.x-1&&t.y<map.size.y-1;}
     function loadObjects(){
-        // 이전 전용 좌석은 원작 벤치로 이관한 뒤 설치 목록에서 제거한다.
+        // Migrate legacy seats to native benches before removing them from the placement list.
         var previous=objectManager.getAllObjects("footpath_addition").filter(function(o){return o.identifier==="custom.footpath_item.picnic_seat";})[0];
         objects.previousSeat=previous?previous.index:null;
         var oldNative=objectManager.getAllObjects("footpath_addition").filter(function(o){return o.identifier==="rct2tt.footpath_item.medbench";})[0];
         objects.oldNativeSeat=oldNative?oldNative.index:null;
-        // 이전 내부 오브젝트는 저장 파일 이관에만 사용하고 기본 메뉴에서는 제거한다.
+        // Keep legacy internal objects available for save migration, not in the menu.
         [["legacySeat","footpath_addition","custom.footpath_item.picnic_table4"],
          ["legacyAccess","banner","custom.footpath_banner.picnic_access"]].forEach(function(e){
             var obj=objectManager.getAllObjects(e[1]).filter(function(o){return o.identifier===e[2];})[0];
@@ -319,7 +319,7 @@ var PicnicTable = (function () {
     function isFurniture(p){return p.type==="large_scenery"&&furnitureVariant(p.object)>=0;}
     function isMarker(p){return isFurniture(p)&&p.sequence===0;}
     function isLegacyMarker(p){return p.type==="small_scenery"&&objects.legacyMarkers.indexOf(p.object)>=0;}
-    // 숨겨진 투명 보도라는 이유만으로 다른 시설을 이 모드의 좌석으로 가져오지 않는다.
+    // A hidden transparent path alone does not identify a picnic-table seat.
     function seatAddition(p){return p.addition===objects.seat||(typeof objects.previousSeat==="number"&&p.addition===objects.previousSeat)||
         (typeof objects.oldNativeSeat==="number"&&p.addition===objects.oldNativeSeat);}
     function seatPath(p){return p.type==="footpath"&&((seatAddition(p)&&p.additionStatus===SEAT_STATUS)||
@@ -337,8 +337,8 @@ var PicnicTable = (function () {
         });
         return r;
     }
-    // 좌석용 투명 보도를 일반 보도로 덮어쓰면 남는 숨김 표시와 좌석 표식을 실제 보도에서 제거한다.
-    // 이 모드의 가구와 좌석이 확인된 칸만 복구하며, 다른 시설의 숨긴 보도와 투명 노면은 유지한다.
+    // Clear leftover hidden and seat markers when a real path replaces a transparent seat path.
+    // Repair only tiles with confirmed picnic furniture and seats; leave other hidden paths intact.
     function repairConvertedPath(t,ghost){
         var p=parts(t,ghost);if(ghost||!p.marker||!p.base)return p;
         var converted=seatAddition(p.base)&&p.base.additionStatus===SEAT_STATUS;
@@ -346,13 +346,13 @@ var PicnicTable = (function () {
         if(converted){p.base.addition=null;p.base.additionStatus=255;dirty=true;}
         if(reveal){
             p.base.isHidden=false;dirty=true;
-            // 숨김 해제는 내부 요소 순서를 바꾸므로 이전 요소 참조를 버리고 다시 찾는다.
+            // Unhiding can reorder tile elements. Look up the element again.
             return parts(t,ghost);
         }
         return p;
     }
     function flatGround(p,z){return p&&p.baseZ===z&&p.slope===0&&p.waterHeight<=z&&p.hasOwnership;}
-    // 받침을 허용하는 완전한 바닥판·기초 블록만 사용하고 지붕과 벽은 이름과 종류로 제외한다.
+    // Accept full floors and foundation blocks for support, not roofs or walls.
     function floorObject(e){
         if(e.type!=="small_scenery"&&e.type!=="large_scenery")return false;
         if(isFurniture(e)||isLegacyMarker(e))return false;
@@ -372,7 +372,7 @@ var PicnicTable = (function () {
         p.tile.elements.forEach(function(e,i){if(!e.isGhost&&e.clearanceZ===t.z&&floorObject(e))found=i;});
         return found;
     }
-    // 길 밖 테이블의 출입구는 같은 높이의 인접 일반 보도에서만 찾는다.
+    // Off-path tables require an adjacent regular path at the same height.
     function groundEntries(t){
         var entries=[];
         for(var d=0;d<4;d++){
@@ -383,15 +383,15 @@ var PicnicTable = (function () {
         }
         return entries;
     }
-    // 테이블과 인접 보도가 모두 지면보다 높은 경우에만 난간 연결을 추가한다.
-    // 지면 테이블의 착석 출입은 유지하되 노면을 옆으로 늘리지 않는다.
+    // Open railings only when both the table and its adjoining path are above ground.
+    // Ground-level tables keep seat access without extending the path surface.
     function elevatedEntries(t){
         var ground=parts(t,false).ground;
         if(!t.offPath||!ground||ground.baseZ>=t.z)return [];
         return groundEntries(t).filter(function(n){var ground=parts(n,false).ground;return ground&&ground.baseZ<n.z;});
     }
-    // 공중 테이블과 같은 높이의 보도 경계만 열어 난간과 노면이 출입구로 이어지게 한다.
-    // 원래 열린 방향은 소유하지 않고, 추가한 연결만 기록하여 철거 후 원상 복구한다.
+    // Open only the path edge at the elevated table's height.
+    // Record only edges this plugin opens so removal restores the previous layout.
     function syncPathLinks(){
         var desired={},owned={};
         tables.forEach(function(t){elevatedEntries(t).forEach(function(n){desired[guardKey(n)]=n;});});
@@ -408,7 +408,7 @@ var PicnicTable = (function () {
         pathLinks=pathLinks.filter(function(g){
             var k=guardKey(g),p=valid(g)?parts(g,false).base:null;
             if(desired[k]&&p&&!p.isQueue&&p.slopeDirection===null){owned[k]=true;return true;}
-            // 테이블 자리에 실제 길이 생겼다면 그 연결은 정상 보도로 넘겨 유지한다.
+            // If a real path replaces the table tile, keep its new connection.
             if(p&&!p.isQueue&&p.slopeDirection===null&&!realNeighbour(g)&&(p.edges&(1<<g.direction)))p.edges&=~(1<<g.direction);
             dirty=true;return false;
         });
@@ -447,11 +447,11 @@ var PicnicTable = (function () {
     function guests(t){return map.getAllEntitiesOnTile("guest",{x:t.x*32,y:t.y*32}).filter(function(g){return g.z===t.z;});}
     function actuallySeated(g){
         var animation=g.animation;
-        // 이동 중에도 sittingIdle을 반환하는 API 별칭을 실제 한 프레임 대기 자세와 구분한다.
+        // The API can report sittingIdle while walking; distinguish it from the one-frame idle pose.
         return animation.indexOf("sitting")===0&&(animation!=="sittingIdle"||g.animationLength===g.getAnimationSpriteIds("sittingIdle",0).length);
     }
     function hasFood(g){return g.items.some(function(i){return FOOD.test(i.type.replace(/_/g,""));});}
-    // 제거된 눕기 버전의 기록만 한 번 정리하여 손님 정지와 전용 외형을 다음 저장에 남기지 않는다.
+    // Remove legacy lying-down state once so frozen guests and custom appearances do not persist in saves.
     function clearLegacyRest(){
         var storage=context.getParkStorage("Picnic Table 4"),records=storage.get("lyingRestV1",{})||{};
         Object.keys(records).forEach(function(id){
@@ -472,7 +472,7 @@ var PicnicTable = (function () {
             }finally{g.setFlag("animationFrozen",false);g.setFlag("positionFrozen",false);}
         });
         if(storage.has("lyingRestV1"))storage.set("lyingRestV1",{});
-        // 이 모드의 구형 외형 슬롯만 원작으로 되돌리고 다른 외형 모드는 건드리지 않는다.
+        // Restore only this plugin's old appearance slots; leave other mods alone.
         objectManager.getAllObjects("peep_animations").forEach(function(o){
             if(o.identifier!=="custom.peep_animations.picnic_rest_guests")return;
             try{if(objectManager.load("rct2.peep_animations.guest",o.index))return;}
@@ -481,7 +481,7 @@ var PicnicTable = (function () {
         });
         dirty=true;
     }
-    // 일반 벤치에 남은 구형 보조 좌석은 고유 표식과 투명 노면이 모두 맞을 때만 제거한다.
+    // Remove old helper seats on normal benches only when both their marker and transparent surface match.
     function legacyRestSeat(p){return p.type==="footpath"&&!p.isGhost&&p.isHidden&&p.additionStatus===166&&
         seatAddition(p)&&p.surfaceObject===objects.surface&&p.railingsObject===objects.railings;}
     function seated(t){return guests(t).filter(function(g){return g.animation.indexOf("sitting")===0;}).length;}
@@ -506,7 +506,7 @@ var PicnicTable = (function () {
     }
     function reject(e,message){e.result.error=1;e.result.errorTitle="Picnic Table";e.result.errorMessage=message;}
 
-    // 이전 저장 공원에서 불러온 음식 요소만 한 번 제거하고 호환 오브젝트를 메뉴에서 내린다.
+    // Remove obsolete food elements from loaded parks once, then hide their compatibility objects from the menu.
     function clearLegacyMeals(){
         context.getParkStorage("Picnic Table 4").set("mealsV2",{});
         context.getParkStorage("Picnic Table 4").set("mealsV1",{});
@@ -521,7 +521,7 @@ var PicnicTable = (function () {
     }
     function localSeat(g,t){
         var x=g.x-t.x*32,y=g.y-t.y*32;
-        // 역회전한 좌표로 같은 좌석을 판별하여 네 방향 모두 동일한 배치를 유지한다.
+        // Undo the view rotation before assigning seat IDs so all four directions use the same layout.
         for(var i=0;i<((4-t.rotation)&3);i++){var old=x;x=y;y=32-old;}
         return {x:x,y:y};
     }
@@ -529,12 +529,12 @@ var PicnicTable = (function () {
         var seat=seatings[g.id];if(seat&&seat.table===key(t))return seat.slot;
         var p=localSeat(g,t);return (p.x<16?0:2)+(p.y<16?0:1);
     }
-    // 투명한 좌석 보도는 원래 보도 뒤에 추가하여 원래 길의 연결과 외형을 그대로 유지한다.
+    // Append the transparent seat path after the original path to preserve its connections and appearance.
     function ensureSeat(t,ghost){
         var p=repairConvertedPath(t,ghost);
         var support=p.base?-1:supportIndex(t,p);
         if(!p.marker||(!p.base&&!(t.offPath&&support>=0))){t.seatReady=false;return;}
-        // 상판은 뒤쪽 손님과 앞쪽 손님 사이에 정렬하고 실제 착석 좌표는 유지한다.
+        // Draw the tabletop between the back and front guests without moving the actual seats.
         p.marker.baseZ=t.z+LIFT;p.marker.clearanceZ=t.z+LIFT+4;p.marker.occupiedQuadrants=0;p.marker.isHidden=false;
         if(!p.seat){
             var clearance=p.base?p.base.clearanceZ:t.z+16,quadrants=p.base?p.base.occupiedQuadrants:15,index=(p.base?p.baseIndex:support)+1;
@@ -547,21 +547,21 @@ var PicnicTable = (function () {
             p=parts(t,ghost);
         }
         p.seat.edges=(t.rotation&1)?5:10;p.seat.corners=0;p.seat.isWide=false;
-        // 원작 벤치로 착석을 처리하며 별도의 파괴 방지 속성은 사용하지 않는다.
+        // Native benches handle sitting without a separate indestructible flag.
         p.seat.addition=objects.seat;p.seat.additionStatus=SEAT_STATUS;
-        // 보이는 가구는 같은 오브젝트로 묶고 벤치 동작용 보도 부품은 선택되지 않도록 숨긴다.
+        // Group visible furniture under one selectable object and hide the path parts that provide bench behavior.
         p.seat.isAdditionGhost=ghost;p.seat.isAdditionBroken=!!t.seatBlocked;
         if(!p.seat.isHidden)p.seat.isHidden=true;
         t.seatReady=true;
     }
     function removeOwned(t,predicate){
         var tile=map.getTile(t.x,t.y);
-        // 숨김 표식이 요소 앞에 추가될 수 있으므로 숨김을 해제한 뒤 새 인덱스로 다시 찾는다.
+        // Unhiding can insert or remove a marker before the element; find its new index afterward.
         for(var i=tile.numElements-1;i>=0;i--){var p=tile.getElement(i);if(!predicate(p))continue;
             if(p.isHidden){
                 var identity={type:p.type,z:p.baseZ,object:p.object,sequence:p.type==="large_scenery"?p.sequence:null,direction:p.direction,ghost:p.isGhost,surface:p.surfaceObject,railings:p.railingsObject,addition:p.addition,status:p.additionStatus};
                 p.isHidden=false;
-                // 숨김 해제 후에는 식별 조건이 달라질 수 있으므로 이미 선택한 요소의 고정 속성으로 다시 찾는다.
+                // Use stable properties to find the selected element again after unhiding changes its flags.
                 for(var j=tile.numElements-1;j>=0;j--){var fresh=tile.getElement(j);
                     if(fresh.type===identity.type&&fresh.baseZ===identity.z&&fresh.object===identity.object&&(identity.sequence===null||fresh.sequence===identity.sequence)&&fresh.direction===identity.direction&&fresh.isGhost===identity.ghost&&fresh.surfaceObject===identity.surface&&fresh.railingsObject===identity.railings&&
                         (identity.type!=="footpath"||(fresh.addition===identity.addition&&fresh.additionStatus===identity.status))){tile.removeElement(j);break;}
@@ -570,14 +570,14 @@ var PicnicTable = (function () {
             }tile.removeElement(i);
         }
     }
-    // 겹친 보도의 다른 테이블을 건드리지 않도록 각 조각의 순번으로 원래 설치 높이를 복원한다.
+    // Recover each piece's placement height by its sequence so stacked tables stay separate.
     function furnitureAt(p,t){return isFurniture(p)&&p.sequence>=0&&p.sequence<ROOT_LIFTS.length&&p.baseZ-ROOT_LIFTS[p.sequence]===t.z;}
     function clearFurniture(t,ghost){
         removeOwned(t,function(p){return p.isGhost===ghost&&(furnitureAt(p,t)||(isLegacyMarker(p)&&p.baseZ===t.z+loadedLift));});
     }
     function newMarker(t,ghost){
         ghost=!!ghost;var tile=map.getTile(t.x,t.y),object=objects.markers[t.variant||0];
-        // 원래 식별자는 저장 호환에 남기고 지도상의 같은 부품만 현행 표시 정의로 옮긴다.
+        // Keep the old ID for save compatibility; migrate only the matching map pieces to the current definition.
         tile.elements.forEach(function(p){if(p.type==="large_scenery"&&p.object!==object&&p.isGhost===ghost&&furnitureVariant(p.object)===(t.variant||0)&&p.baseZ===t.z+ROOT_LIFTS[p.sequence])p.object=object;});
         for(var sequence=0;sequence<ROOT_LIFTS.length;sequence++){
             var found=tile.elements.filter(function(p){return p.type==="large_scenery"&&p.object===object&&p.sequence===sequence&&p.isGhost===ghost&&p.baseZ===t.z+ROOT_LIFTS[sequence];})[0];
@@ -587,13 +587,13 @@ var PicnicTable = (function () {
                 found.baseZ=t.z+ROOT_LIFTS[sequence];found.occupiedQuadrants=0;
                 found.primaryColour=0;found.secondaryColour=0;found.tertiaryColour=0;found.isGhost=ghost;
             }
-            // 뒤쪽 의자는 보도 위에 그려질 최소 정렬 높이를 유지해야 노면 아래로 사라지지 않는다.
+            // Keep the rear chairs above the minimum draw height so they are not hidden by the path.
             found.clearanceZ=found.baseZ+(sequence===1?8:4);
             if(found.isHidden)found.isHidden=false;
         }
     }
 
-    // 이전 버전이 차단한 보도 연결을 한 번 복구하고 새 출입구 기록과 구분한다.
+    // Restore edges blocked by older releases once, separately from edges opened by this version.
     function restoreLegacyEdges(){
         var storage=context.getParkStorage("Picnic Table 4"),legacy=storage.get("blockedEdges",[]);
         legacy.forEach(function(b){if(valid(b)){var p=parts(b,false).base;if(p)p.edges|=b.mask;}});
@@ -605,7 +605,7 @@ var PicnicTable = (function () {
         var old=context.getParkStorage("Picnic Table 4").get("tables",[]),remembered={},unusedLegacySigns=[],oldDamageTiles={};
         var savedLift=context.getParkStorage("Picnic Table 4").get("renderLift",0),oldLayout=!context.getParkStorage("Picnic Table 4").get("depthLayoutV1",false),nativeSeatUsed=false;
         old.forEach(function(t){remembered[key(t)]=t.rotation;});
-        // 기존 공원에 놓인 전용 좌석은 숨김·파손·미리보기 상태를 보존하며 같은 원작 벤치로 바꾼다.
+        // Replace legacy seats with native benches while preserving hidden, broken, and preview state.
         function migrateSeat(p){
             if(p.type!=="footpath")return;
             var privateSeat=typeof objects.previousSeat==="number"&&p.addition===objects.previousSeat;
@@ -614,7 +614,7 @@ var PicnicTable = (function () {
             var status=p.additionStatus,broken=p.isAdditionBroken,ghost=p.isAdditionGhost;
             p.addition=objects.seat;p.additionStatus=status;p.isAdditionBroken=broken;p.isAdditionGhost=ghost;dirty=true;
         }
-        // 이전 상판 높이는 같은 칸의 원점과 순번으로 이관해 겹친 높이의 다른 테이블을 건드리지 않는다.
+        // Migrate old tabletop heights by tile origin and piece order so stacked tables are unaffected.
         function migrateLayers(tile){
             if(!oldLayout)return;
             var elements=tile.elements,changes=[];
@@ -651,15 +651,15 @@ var PicnicTable = (function () {
                     if(t.rotation===undefined)t.rotation=p.edges===5?1:0;
                     if(!parts(t,false).marker)tables.push(t);
                 }else if(p.type==="banner"&&objects.legacyAccess!==null&&p.object===objects.legacyAccess){
-                    // 이전 빈 팻말 항목으로 잘못 설치한 표지판도 정식 철거하여 남은 빈 슬롯을 정리한다.
+                    // Remove signs placed with the old blank banner entry to free their slots.
                     unusedLegacySigns.push({x:x*32,y:y*32,z:p.baseZ,direction:p.direction,flags:32});
                 }
             });
         }
         var seen={};tables.forEach(function(t){if(!seen[key(t)]||t.variant!==undefined)seen[key(t)]=t;});tables=Object.keys(seen).map(function(k){return seen[k];});
         reindexTables();
-        // 이전 작은 장식 표식과 보이는 보도 부품을 같은 모양의 단일 선택 오브젝트로 이관한다.
-        // 이전 파손 그림은 정상 테이블로 바꾸고 좌석은 기본 나무 벤치로 이관한다.
+        // Migrate old scenery markers and visible path pieces to one selectable object with the same appearance.
+        // Replace broken legacy tables with the standard model and migrate their seats to native wooden benches.
         tables.forEach(function(t){removeOwned(t,function(p){return isLegacyMarker(p)||(isOldDamage(p)&&!p.isGhost&&furnitureAt(p,t));});newMarker(t);ensureSeat(t,false);});
         var stillUsed={};Object.keys(oldDamageTiles).forEach(function(k){var t=oldDamageTiles[k];map.getTile(t.x,t.y).elements.forEach(function(p){if(isOldDamage(p))stillUsed[p.object]=true;});});
         if(multiplayer()||typeof ui==="undefined"||!ui.tool)LEGACY_DAMAGED.forEach(function(id,i){var index=(objects.legacyDamaged||[])[i];if(typeof index==="number"&&!stillUsed[index]){objectManager.unload(id);objects.legacyDamaged[i]=null;}});
@@ -669,13 +669,13 @@ var PicnicTable = (function () {
         var restoreOldPose=!context.getParkStorage("Picnic Table 4").get("nativeBenchPose",false);
         tables.forEach(function(t){ensureSeat(t,false);if(restoreOldPose)restoreNativePose(t);alignSeats(t);});
         if(typeof objects.previousSeat==="number"||typeof objects.oldNativeSeat==="number"||oldLayout){
-            // 편집기에서 지도 가장자리에 놓은 전용 좌석도 정리한 뒤 참조가 사라진 오브젝트를 내린다.
+            // Clean up legacy seats at editor map edges before unloading unreferenced objects.
             function border(x,y){var tile=map.getTile(x,y);tile.elements.forEach(migrateSeat);migrateLayers(tile);}
             for(var x=0;x<map.size.x;x++){border(x,0);border(x,map.size.y-1);}
             for(var y=1;y<map.size.y-1;y++){border(0,y);border(map.size.x-1,y);}
         }
         if(typeof objects.previousSeat==="number"){objectManager.unload("custom.footpath_item.picnic_seat");objects.previousSeat=null;}
-        // 자동으로 불러온 MEDBENCH는 참조가 없어졌을 때만 내리고 사용자가 직접 놓은 원작 벤치는 보존한다.
+        // Unload auto-loaded MEDBENCH only when it has no references; preserve benches placed by players.
         if(typeof objects.oldNativeSeat==="number"&&!nativeSeatUsed)objectManager.unload("rct2tt.footpath_item.medbench");
         objects.oldNativeSeat=null;
         context.getParkStorage("Picnic Table 4").set("depthLayoutV1",true);
@@ -683,7 +683,7 @@ var PicnicTable = (function () {
         dirty=true;
     }
     function loadRenderers(){
-        // 호환용 파일은 저장 공원을 여는 데만 사용하고 이관 후에는 메뉴에 중복으로 남기지 않는다.
+        // Compatibility objects are only needed while opening old parks; hide duplicates after migration.
         RENDERERS.forEach(function(id){if(objectManager.getAllObjects("footpath_addition").some(function(o){return o.identifier===id;}))objectManager.unload(id);});
         LEGACY_VARIANTS.forEach(function(id){if(objectManager.getAllObjects("small_scenery").some(function(o){return o.identifier===id;}))objectManager.unload(id);});
         objects.renderers=[];objects.legacyMarkers=[];
@@ -695,7 +695,7 @@ var PicnicTable = (function () {
     function findGuard(g){
         return map.getTile(g.x,g.y).elements.filter(function(e){return e.type==="banner"&&e.bannerIndex===g.id&&(e.object===objects.access||e.object===objects.allocator);})[0];
     }
-    // 다른 높이의 보도가 겹쳐도 진입 제어가 해당 보도 바로 뒤에만 연결되도록 요소 순서를 맞춘다.
+    // Insert access control immediately after its path in the element stack, including when paths overlap vertically.
     function orderGuard(g){
         var tile=map.getTile(g.x,g.y),els=tile.elements,from=-1,to=-1;
         els.forEach(function(e,i){
@@ -717,21 +717,21 @@ var PicnicTable = (function () {
         if(!banner)return;
         internalAction("bannerremove",{x:g.x*32,y:g.y*32,z:banner.baseZ,direction:banner.direction,flags:40});
     }
-    // 보도 자체 대신 보이지 않는 진입 금지 표지판으로 통과 손님만 우회시킨다.
+    // Use invisible no-entry signs to divert through traffic without altering the path itself.
     function syncGuards(){
         var occupied={},desired={};tables.forEach(function(t){occupied[key(t)]=true;t.entries=[];});
         tables.forEach(function(t){
             var elements=parts(t,false),base=elements.base,path=base||elements.seat;
             if(t.offPath){
                 t.entries=groundEntries(t);
-                // 난간을 연 출입구도 착석용으로만 사용하고 일반 손님이 막다른 테이블로 들어가지 않게 한다.
+                // Open railings for seating access only; do not route passersby into dead-end tables.
                 elevatedEntries(t).forEach(function(n){desired[guardKey(n)]={x:n.x,y:n.y,z:n.z,direction:n.direction,offPathEntry:true};});
             }
             if(!path)return;
             for(var d=0;d<4;d++){
                 var n={x:t.x+DELTAS[d][0],y:t.y+DELTAS[d][1],z:t.z,direction:(d+2)&3};
                 if(!valid(n))continue;
-                // 테이블 사이의 경계는 양방향으로 막아 다른 테이블로 가는 통로로 사용하지 못하게 한다.
+                // Block both directions between tables so neither becomes an access path to the other.
                 if(occupied[key(n)]&&!(settings.allowGuestTransit&&base&&parts(n,false).base)){
                     if(path.edges&(1<<d)){var boundary={x:t.x,y:t.y,z:t.z,direction:d,tableBoundary:true};desired[guardKey(boundary)]=boundary;}
                     continue;
@@ -743,7 +743,7 @@ var PicnicTable = (function () {
             }
         });
         reindexStaffCells();
-        // 일반 보도의 통행을 켜도 길 밖 테이블의 출입구와 테이블 사이 경계는 보호한다.
+        // Through traffic on regular paths does not open off-path entrances or the edges between tables.
         if(settings.allowGuestTransit)Object.keys(desired).forEach(function(k){
             if(!desired[k].offPathEntry&&!desired[k].tableBoundary)delete desired[k];
         });
@@ -772,7 +772,7 @@ var PicnicTable = (function () {
             });
         });
     }
-    // 미리보기 정리는 해당 임시 테이블만 읽고 실제 테이블과 직원 경로 및 저장값은 갱신하지 않는다.
+    // Preview cleanup must not touch real tables, staff routes, or saved state.
     function reconcilePreviews(){
         previews=previews.filter(function(t){
             var tile=map.getTile(t.x,t.y);
@@ -789,7 +789,7 @@ var PicnicTable = (function () {
                 var p=repairConvertedPath(t,ghost);
                 t.offPath=!p.base;
                 if(!p.marker||(p.base&&(p.base.isQueue||p.base.slopeDirection!==null))||(!p.base&&supportIndex(t,p)<0)){
-                    // 대기줄이나 경사로로 바뀌면 손님을 일으킨 뒤 가구와 좌석을 함께 정리한다.
+                    // If a tile becomes a queue or slope, stand guests up before clearing its furniture and seats.
                     returnOccupants(t);
                     if(!internalInterrupts[key(t)])invalid.push(t);
                     dirty=true;return false;
@@ -799,21 +799,21 @@ var PicnicTable = (function () {
             tables=update(tables,false);
             reindexTables();
             syncPathLinks();
-            // 미리보기 원본은 게임이 관리하는 높이를 유지하고 그리기용 복제만 추가한다.
+            // Keep the engine's preview at its original height; add a separate copy for drawing.
             reconcilePreviews();
             syncGuards();
         }finally{busy=false;}
         invalid.forEach(function(t){interruptTable(t,function(){cleanupTable(t);save();});});
     }
 
-    // 피로 회복과 식사는 두 버전 모두 허용하고 멀미 해소만 목적인 이용은 선택한 배포 규칙을 따른다.
+    // Both variants allow rest and meals; the selected release rule controls nausea-only seating.
     function seatPurpose(g){return g.energy<=50||((g.hunger<128||g.happiness<128)&&hasFood(g))||(settings.allowNauseaOnly&&g.nausea>170);}
     function wantsSeat(g){return g.isInPark&&!g.getFlag("leavingPark")&&!g.getFlag("positionFrozen")&&
         seatPurpose(g);}
     function sendTo(g,t){g.destination={x:t.x*32+16,y:t.y*32+16};}
     function sameTile(g,t){return Math.floor(g.x/32)===t.x&&Math.floor(g.y/32)===t.y&&g.z===t.z;}
     function exitFor(g,t){return (t.entries||[]).filter(function(e){var n=tableByKey[key(e)];return !n||guestPassage(n);}).sort(function(a,b){return Math.abs(g.x-a.x*32-16)+Math.abs(g.y-a.y*32-16)-Math.abs(g.x-b.x*32-16)-Math.abs(g.y-b.y*32-16);})[0];}
-    // 입구와 테이블 중앙 및 실제 벤치 접근을 구분하고 같은 자리에서 왕복하는 움직임은 진행으로 인정하지 않는다.
+    // Distinguish the entrance, center, and bench approach; pacing on the same spot does not count as progress.
     function visitProgress(g,t,v){
         if(ticks-v.start>480)return false;
         var phase=g.animation.indexOf("sitting")===0?2:sameTile(g,t)?1:0;
@@ -822,7 +822,7 @@ var PicnicTable = (function () {
         else if(distance+2<=v.best){v.best=distance;v.progress=ticks;}
         return ticks-v.progress<=160;
     }
-    // 실패한 예약을 바로 다시 잡지 않도록 대기 시간을 주고 이미 보도에 있는 손님은 그 자리에서 정상 이동을 재개한다.
+    // Delay failed reservations before trying again; guests already on a path can resume walking there.
     function cancelVisit(g,t){
         delete visits[g.id];seatCooldown[g.id]=ticks+640;
         if(sameTile(g,t))beginReturn(g,t);
@@ -830,7 +830,7 @@ var PicnicTable = (function () {
             var entry=(t.entries||[]).filter(function(e){return sameTile(g,e);})[0];if(entry)sendTo(g,entry);
         }
     }
-    // 이전 버전의 축소 좌표는 먼저 기본 좌표로 이관하고 현재 좌판 정렬은 alignSeats에서 처리한다.
+    // Migrate old scaled coordinates first; alignSeats applies the current offsets.
     function restoreNativePose(t){
         guests(t).forEach(function(g){
             if(g.animation.indexOf("sitting")!==0)return;
@@ -842,22 +842,22 @@ var PicnicTable = (function () {
             }
         });
     }
-    // 사용자가 승인한 벤치 합성의 네 좌석에 맞추며 가장 왼쪽 손님만 추가로 한 도트 오른쪽에 둔다.
+    // Match the four seats to the bench artwork; the leftmost guest needs one extra pixel to the right.
     function currentView(){return !multiplayer()&&typeof ui!=="undefined"?ui.mainViewport.rotation:0;}
     function alignSeats(t,view,people){
         if(multiplayer())view=0;else if(view===undefined)view=currentView();
-        // 모든 테마에 같은 착석 좌표를 사용하며 걷는 중인 손님은 보정하지 않는다.
+        // Use the same seat positions for every style and leave walking guests alone.
         (people||guests(t)).forEach(function(g){
             var dx=g.x-t.x*32,dy=g.y-t.y*32,seat=seatings[g.id];
-            // 한 번 착석한 뒤의 식사 종료 프레임은 걷기 길이를 잠시 반환해도 같은 좌석으로 유지한다.
+            // Keep the seat through the end-of-meal frame even if it briefly reports a walking stride.
             if(g.animation.indexOf("sitting")!==0||(!(seat&&seat.table===key(t))&&!actuallySeated(g)))return;
             if(!seat||seat.table!==key(t)){
-                // 착석 애니메이션이 먼저 시작된 이동 중에는 실제 벤치 좌표에 도착할 때까지 기다린다.
+                // If the animation starts during approach, wait until the guest reaches the bench position.
                 var native=localSeat(g,t);
                 if([7,8,10,12,22,24,25,26].indexOf(native.x)<0||[11,12,13,19,20,21].indexOf(native.y)<0)return;
                 seat={table:key(t),slot:seatSlot(g,t)};seatings[g.id]=seat;dirty=true;
             }
-            // 가구의 그림 오프셋과 함께 화면에서 정확히 한 도트 위로 올린다.
+            // Raise the guest by one screen pixel to match the furniture offset.
             var point=VIEW_SEATS[(t.rotation+view)&3][seat.slot],x=point[0]-DISPLAY_RISE,y=point[1]-DISPLAY_RISE;
             for(var i=0;i<((4-view)&3);i++){var old=x;x=y;y=32-old;}
             if(dx!==x)g.x=t.x*32+x;
@@ -872,7 +872,7 @@ var PicnicTable = (function () {
         tile.elements.forEach(function(p,i){if(p.type==="footpath"&&!p.isGhost&&!seatPath(p)&&p.baseZ===t.z&&p.slopeDirection===null&&found<0)found=i;});
         return found<0?null:map.getPathNavigator({x:t.x*32,y:t.y*32},found,{includeQueues:true,includeWidePaths:true});
     }
-    // 직원의 순찰 구역이나 담당 업무를 바꾸지 않고 같은 높이의 연결된 보도에서 짧은 우회로를 찾는다.
+    // Find a short same-height detour without changing staff patrol areas or assignments.
     function staffDetour(start,goal){
         var cacheKey=key(start)+">"+key(goal);
         if(staffRouteCache[cacheKey]!==undefined)return staffRouteCache[cacheKey];
@@ -899,17 +899,17 @@ var PicnicTable = (function () {
         return entries[0];
     }
     function tableLitter(t){return map.getAllEntitiesOnTile("litter",{x:t.x*32,y:t.y*32}).some(function(l){return Math.abs(l.z-t.z)<8;});}
-    // 청소 명령과 순찰 구역을 유지하며 쓰레기가 있는 테이블에만 청소부의 작업 출입을 허용한다.
+    // Keep the cleaning job and patrol area intact; allow entry only to tables with litter.
     function canCleanTable(s,t){return s.staffType==="handyman"&&(s.orders&1)&&
         (s.patrolArea.contains({x:t.x*32,y:t.y*32})||s.patrolArea.tiles.length===0);}
     function staffCleanup(s,here,occupied){
         if(s.staffType!=="handyman")return false;
         var work=staffCleaning[s.id],t=work&&tableByKey[work.table];
-        // 물 주기나 쓰레기통 비우기 등 이미 진행 중인 다른 작업의 목적지는 바꾸지 않는다.
+        // Do not replace destinations for jobs already underway, such as watering or emptying bins.
         if(s.animation!=="walking"&&s.animation!=="staffSweep"){if(work)delete staffCleaning[s.id];return false;}
         if(work){
             if(!t||Math.abs(s.z-t.z)>=8||Math.abs(s.x-t.x*32-16)+Math.abs(s.y-t.y*32-16)>128){delete staffCleaning[s.id];return false;}
-            // 쓰레기가 사라진 프레임에도 빗자루 동작을 끝내고 보도 중앙까지 걸어서 복귀한다.
+            // Finish the sweeping motion and return to the center of the path even after the litter disappears.
             if(occupied===t&&s.animation==="staffSweep")return true;
             if(work.exiting){
                 if(Math.abs(s.x-work.entry.x*32-16)+Math.abs(s.y-work.entry.y*32-16)<=5){delete staffCleaning[s.id];return false;}
@@ -923,7 +923,7 @@ var PicnicTable = (function () {
             delete staffCleaning[s.id];return false;
         }
         if(!(s.orders&1))return false;
-        // 새 주변 청소 대상은 네 틱마다 찾고 이미 테이블 안에서 시작한 작업은 즉시 인계한다.
+        // Check for new nearby litter every four ticks, but take over a job already started inside a table immediately.
         if(ticks%4!==0&&!occupied)return false;
         var candidates=occupied?[occupied]:DELTAS.map(function(d){return tableAt(here.x+d[0],here.y+d[1],here.z);});
         for(var i=0;i<candidates.length;i++){
@@ -936,14 +936,14 @@ var PicnicTable = (function () {
         }
         return false;
     }
-    // 진입 예정 칸을 먼저 검사하고 드래그 배치나 잔디 작업으로 이미 들어온 경우에는 직전 안전 위치로 되돌린다.
+    // Check the next tile first; return staff to the previous safe spot if dragging or mowing put them inside.
     function staffTraffic(){
         if(!tables.length){staffRoutes={};staffSafe={};staffCleaning={};return;}
         nearbyStaff().forEach(function(s){
             var here={x:Math.floor(s.x/32),y:Math.floor(s.y/32),z:s.z};if(!valid(here)||s.animation==="hanging"||s.animation==="drowning")return;
             var occupied=tableAt(here.x,here.y,here.z),safe=staffSafe[s.id];
             if(staffCleanup(s,here,occupied))return;
-            // 일반 직원 통행 스위치와 관계없이 청소 업무의 출입·청소·복귀를 먼저 처리한다.
+            // Process cleaning access and return before applying the general staff traffic setting.
             if(settings.allowStaffTransit)return;
             if(occupied){
                 var exit=safe&&Math.abs(safe.x-s.x)+Math.abs(safe.y-s.y)<=64&&Math.abs(safe.z-s.z)<8&&!tableAt(Math.floor(safe.x/32),Math.floor(safe.y/32),safe.z)?safe:null;
@@ -971,7 +971,7 @@ var PicnicTable = (function () {
                 var points=staffDetour(here,goals[i]);
                 if(points&&points.length>1){staffRoutes[s.id]={points:points,index:1};sendTo(s,points[1]);return;}
             }
-            // 연결된 우회 보도가 없으면 안전한 현재 칸으로 돌아서며 잔디 위 관리인도 테이블 칸을 피한다.
+            // Without a connected detour, turn back at the safe tile; handymen on grass also avoid tables.
             var nav=staffPath(here),choices=[];
             if(nav)nav.getConnectedPaths().forEach(function(c){var p={x:Math.floor(c.position.x/32),y:Math.floor(c.position.y/32),z:c.position.z};if(!c.isSloped&&p.z===here.z&&!tableAt(p.x,p.y,p.z))choices.push(p);});
             if(!choices.length&&s.staffType==="handyman")for(var d=0;d<4;d++){
@@ -995,7 +995,7 @@ var PicnicTable = (function () {
         if(visits[g.id])visits[g.id].exiting=true;
         dirty=true;if(entry)sendTo(g,entry);
     }
-    // 비상 복귀는 다른 테이블과 대기줄을 제외하고 계속 걸어 나갈 연결 보도가 있는 평평한 보도만 사용한다.
+    // Emergency returns require a flat, connected walking path, not another table or queue.
     function recoveryRoad(t,connected){
         if(!t||!valid(t)||(tableByKey[key(t)]&&!guestPassage(tableByKey[key(t)])))return false;
         var p=parts(t,false),path=p.base;
@@ -1012,7 +1012,7 @@ var PicnicTable = (function () {
         if(!s)s=recoverySearches[k]={origin:{x:t.x,y:t.y,z:t.z},radius:1,step:0,entry:null,fallback:null,retry:0};
         return s.entry;
     }
-    // 막힌 테이블이 많아도 한 틱에 검사하는 칸 수를 제한하고 탐색 순서를 돌려 지도 전체 순회를 분산한다.
+    // Rotate the scan and cap checks per tick so blocked tables do not force a full map scan.
     function searchRecoveryPaths(){
         var keys=Object.keys(recoverySearches);if(!keys.length)return;
         for(var turn=0;turn<8;turn++){
@@ -1029,14 +1029,14 @@ var PicnicTable = (function () {
                     if(p.z===s.origin.z)s.entry=p;else if(!s.fallback)s.fallback=p;
                 });
                 if(++s.step>=8*r){s.step=0;s.radius++;}
-                // 가까운 범위에서는 같은 높이를 우선하고 없으면 다른 높이의 연결 보도를 사용한다.
+                // Prefer a nearby exit at the same height, falling back to a connected path at another height.
                 if(s.radius>16&&s.fallback)s.entry=s.fallback;
                 if(s.radius>Math.max(map.size.x,map.size.y)){s.radius=1;s.step=0;s.retry=ticks+160;break;}
             }
         }
     }
-    // 기본 들어 올리기와 취소 액션으로 해당 손님 한 명의 이동 상태만 초기화하고 보도 위에 착지시킨다.
-    // 사용자가 도구나 손님 집기를 사용 중이면 비상 복구를 기다려 기존 조작과 다른 손님을 건드리지 않는다.
+    // Use native pickup and cancellation to reset only this guest and set them down on the path.
+    // Defer emergency recovery while the player is using a tool or carrying a guest.
     function recoverGuest(g,r,entry){
         var held=externalPickup===null?null:map.getEntity(externalPickup);
         var heldInNetwork=multiplayer()&&Object.keys(pickups).some(function(id){var p=map.getEntity(pickups[id]);return p&&p.x<0;});
@@ -1050,7 +1050,7 @@ var PicnicTable = (function () {
             });
         });
     }
-    // 모든 테이블에서 퇴장을 추적하며 일반 보도에 도착하여 다음 보도로 걷기 시작한 뒤에만 복귀를 완료한다.
+    // Mark the return complete only after the guest reaches a normal path and starts toward the next tile.
     function returnToPaths(){
         Object.keys(outgoing).forEach(function(id){
             var r=outgoing[id],g=map.getEntity(Number(id));
@@ -1065,7 +1065,7 @@ var PicnicTable = (function () {
                 }
                 if(!r.arrived&&Math.abs(g.x-here.x*32-16)+Math.abs(g.y-here.y*32-16)<=5)r.arrived={tile:key(here)};
             }
-            // 비정상 이동 상태로 다른 테이블 경계를 넘으려 해도 이전 자리로 돌려 통로로 이용하지 못하게 한다.
+            // Move guests back if an invalid movement state takes them across another table's boundary.
             if(table&&!guestPassage(table)&&key(table)!==key(r.origin)){
                 g.x=Math.floor(r.x/32)===r.origin.x?r.x:r.origin.x*32+16;
                 g.y=Math.floor(r.y/32)===r.origin.y?r.y:r.origin.y*32+16;
@@ -1079,8 +1079,8 @@ var PicnicTable = (function () {
             r.age++;if(g.x===r.x&&g.y===r.y)r.stalled++;else r.stalled=0;r.x=g.x;r.y=g.y;
             if(!current||(table&&!guestPassage(table)))delete r.arrived;
             if(!r.arrived){if(r.entry)sendTo(g,r.entry);else g.destination={x:g.x,y:g.y};}
-            // 보도 연결이 없는 자리에서 되돌아서는 경우에만 경계 안쪽으로 복구하여 엔진이 보도를 다시 인식하게 한다.
-            // 공중 받침의 좌석이 철거되어 추락을 시작하면 바로 옆 실제 보도 위에서 착지하게 한다.
+            // Nudge a turning guest inside the edge only when no path connects there, so the engine can detect the path again.
+            // If a guest starts falling after an elevated seat is removed, land them on the adjacent real path.
             var landing=r.entry&&here.x===r.entry.x&&here.y===r.entry.y&&g.z>=r.entry.z&&g.z<=r.entry.z+16;
             var elevatedFall=r.entry&&!landing&&r.origin.z>map.getTile(r.origin.x,r.origin.y).elements.filter(function(e){return e.type==="surface";})[0].baseZ&&
                 (g.z<r.entry.z||(!current&&!parts(r.origin,false).seat));
@@ -1096,9 +1096,9 @@ var PicnicTable = (function () {
         if(ticks%320===0){var active={};Object.keys(outgoing).forEach(function(id){active[key(outgoing[id].origin)]=true;});
             Object.keys(recoverySearches).forEach(function(k){if(!active[k])delete recoverySearches[k];});}
     }
-    // 휴식이나 식사를 원하는 손님만 예약하여 안내하고 통과 손님은 연결된 주변 보도로 보낸다.
+    // Reserve seats for guests seeking rest or food; redirect passersby to connected paths.
     function traffic(){
-        // 새 예약 후보만 네 틱마다 찾는다. 기존 접근과 착석 정렬 및 퇴장 처리는 매 틱 유지한다.
+        // Check new reservations every four ticks; update active approaches, seating, and departures every tick.
         var discoverNew=ticks%4===0;
         Object.keys(seatings).forEach(function(id){var s=seatings[id],g=map.getEntity(Number(id));
             var t=tableByKey[s.table];
@@ -1107,10 +1107,10 @@ var PicnicTable = (function () {
                 delete seatings[id];dirty=true;
             }
         });
-        // 예약 수는 한 번 집계하고 변경분만 반영하여 테이블마다 전체 손님 목록을 순회하지 않는다.
+        // Count reservations once and apply changes incrementally instead of rescanning guests for every table.
         var reservedCounts={};
         Object.keys(visits).forEach(function(id){var v=visits[id];
-            // 예약 손님도 해당 테이블의 실제 보도 입구에서만 접근하며 다른 테이블을 입구로 삼지 않는다.
+            // Reserved guests must use that table's real path entrance, not another table.
             if(!v.sat&&!v.exiting){var g=map.getEntity(Number(id)),target=tableByKey[v.table];
                 if(!g||!target||(!sameTile(g,target)&&!(target.entries||[]).some(function(e){return sameTile(g,e);}))){
                     if(g&&target&&Math.floor(g.destination.x/32)===target.x&&Math.floor(g.destination.y/32)===target.y)g.destination={x:g.x,y:g.y};
@@ -1127,12 +1127,12 @@ var PicnicTable = (function () {
         function dropVisit(id){var v=visits[id];if(v&&!v.exiting)reservedCounts[v.table]--;delete visits[id];}
         tables.forEach(function(t){
             var k=key(t),people=guests(t);
-            // 멀미 목적으로 지나가는 손님이 기본 벤치 로직으로 앉지 않도록 해당 칸의 새 착석 검색만 잠시 막는다.
+            // Briefly suppress new seat searches on the tile so native bench logic cannot seat nausea-only passersby.
             var blocked=people.some(function(g){return ((g.nausea>170&&!seatPurpose(g))||seatCooldown[g.id]>ticks||outgoing[g.id])&&!seatings[g.id]&&
                 (g.animation==="walking"||g.animation.indexOf("sitting")===0);});
             if(blocked!==!!t.seatBlocked){t.seatBlocked=blocked;var seat=parts(t,false).seat;if(seat)seat.isAdditionBroken=blocked;}
             alignSeats(t,undefined,people);
-            // 실제 착석 손님을 먼저 집계하여 저장 공원 복귀와 예약 누락 상황에서도 네 자리 정원을 보존한다.
+            // Count seated guests first so loaded parks and missing reservations cannot exceed four seats.
             function sitting(g){return g.animation.indexOf("sitting")===0&&(seatings[g.id]||actuallySeated(g));}
             people.forEach(function(g){if(!sitting(g))return;var v=visits[g.id];
                 if(!v||v.table!==k)putVisit(g.id,{table:k,sat:true,start:ticks});
@@ -1142,13 +1142,13 @@ var PicnicTable = (function () {
                 if(outgoing[g.id])return;
                 var v=visits[g.id];
                 if(sitting(g))return;
-                // 불러오기 직전 착석을 시도하던 손님도 새 예약으로 인계하되 실패 시 같은 시간 제한을 적용한다.
+                // Recreate reservations for guests approaching seats when a park loads, with the same timeout.
                 if(!v&&(reservedCounts[k]||0)<4&&!(seatCooldown[g.id]>ticks)){
-                    // 아직 분류하지 않은 보행자는 다음 탐색까지 테이블 중앙으로 안내해 다른 칸으로 통과하지 못하게 한다.
+                    // Guide unclassified walkers toward the center until the next scan so they cannot pass through.
                     if(!discoverNew&&g.animation==="walking"){if(!guestPassage(t))sendTo(g,t);return;}
                     if(wantsSeat(g)){putVisit(g.id,{table:k,sat:false,start:ticks});v=visits[g.id];}
                 }
-                // 유효한 착석 접근 중에는 엔진이 고른 벤치 좌표를 테이블 중앙으로 덮어쓰지 않는다.
+                // Do not replace a valid native bench destination with the table center.
                 if(v&&v.table===k&&!v.sat&&!v.exiting){if(g.animation.indexOf("sitting")!==0)sendTo(g,t);}
                 else if(guestPassage(t)){if(v&&v.table===k)dropVisit(g.id);}
                 else {if(v&&!v.exiting){reservedCounts[v.table]--;v.exiting=true;}beginReturn(g,t);}
@@ -1160,11 +1160,11 @@ var PicnicTable = (function () {
                     if(outgoing[g.id])return;
                     if(seatCooldown[g.id]>ticks){var dst=g.destination;if(!guestPassage(t)&&Math.floor(dst.x/32)===t.x&&Math.floor(dst.y/32)===t.y)sendTo(g,e);return;}
                     var v=visits[g.id];
-                    // 한 손님의 예약은 하나만 유지하여 같은 입구를 공유하는 다른 테이블이 목적지를 덮어쓰지 못하게 한다.
+                    // Keep one reservation per guest so a table sharing the entrance cannot overwrite their destination.
                     if(v&&v.table!==k)return;
                     if(v&&v.table===k){
                         if(v.sat||v.exiting){dropVisit(g.id);return;}
-                        // 접근 중 피로나 식사 목적이 사라졌다면 예약도 취소하여 멀미만으로 계속 진입하지 않게 한다.
+                        // Cancel the reservation if the guest no longer needs food or rest; nausea alone does not qualify.
                         if(g.animation.indexOf("sitting")!==0)sendTo(g,t);return;
                     }
                     if(discoverNew&&(reservedCounts[k]||0)<4&&g.animation.indexOf("sitting")!==0&&wantsSeat(g)){
@@ -1172,7 +1172,7 @@ var PicnicTable = (function () {
                     }else if(!guestPassage(t)){var dst=g.destination;if(Math.floor(dst.x/32)===t.x&&Math.floor(dst.y/32)===t.y)sendTo(g,e);}
                 });
             });
-            // 이전 버전에서 테이블 옆 빈 평지로 빠진 손님도 같은 높이의 보도로 안내한다.
+            // Guide guests stranded on flat ground next to legacy tables back to a path at the same height.
             if(t.offPath&&ticks%20===0)for(var dx=-1;dx<=1;dx++)for(var dy=-1;dy<=1;dy++){
                 if(dx===0&&dy===0)continue;
                 var n={x:t.x+dx,y:t.y+dy,z:t.z};if(!valid(n))continue;
@@ -1191,7 +1191,7 @@ var PicnicTable = (function () {
     }
 
     function cleanupTable(t){
-        // 테이블 기록을 지우기 전에 퇴장 경로를 독립적으로 남겨 철거 뒤에도 실제 보도까지 안내한다.
+        // Save exit routes before removing the table record so guests can still reach a real path.
         returnOccupants(t);
         clearFurniture(t,false);
         removeOwned(t,function(p){return seatPath(p)&&!p.isGhost&&p.baseZ===t.z;});
@@ -1213,10 +1213,10 @@ var PicnicTable = (function () {
         var seatIndex=parts(t,false).seatIndex;
         var k=key(t),path=map.getTile(t.x,t.y).elements.some(function(p){return p.type==="footpath"&&!p.isGhost&&p.baseZ===t.z;});
         if(!path){done();return;}
-        // 기본 벤치와 같은 액션을 통해 실제 착석 상태를 걷기로 바꾼 후 표시 부품을 정리한다.
+        // Use the native bench action to stand seated guests before clearing the visible pieces.
         internalInterrupts[k]=(internalInterrupts[k]||0)+1;
         internalAction("footpathadditionremove",{x:t.x*32,y:t.y*32,z:t.z,flags:40},function(){
-            // 길 밖 좌석의 벤치가 액션으로 지워져도 방금 확인한 보도만 다시 표시하여 정리 대상임을 유지한다.
+            // If the action removes the off-path bench, reveal only the confirmed path for cleanup.
             var tile=map.getTile(t.x,t.y),seat=seatIndex>=0&&seatIndex<tile.numElements?tile.getElement(seatIndex):null;
             if(seat&&seat.type==="footpath"&&seat.baseZ===t.z&&seat.isHidden&&seat.surfaceObject===objects.surface&&seat.railingsObject===objects.railings&&seat.addition===null){
                 seat.addition=objects.seat;seat.additionStatus=SEAT_STATUS;
@@ -1232,9 +1232,9 @@ var PicnicTable = (function () {
         return furnitureVariant(a.object);
     }
     function placementKey(a){return [a.x,a.y,a.z,a.direction,a.object].join(":");}
-    // 기본 보도 물품처럼 기존 시설은 실제 클릭에서 교체하고 점유된 자리에는 미리보기를 겹치지 않는다.
+    // Replace existing path items only on actual placement; do not preview over an occupied tile.
     function pathItemOccupied(p){return !!p.marker||!!(p.base&&p.base.addition!==null);}
-    // 대형 장식의 기본 설치가 벽을 지우기 전에 값만 보관하며 조회 단계에서는 지도를 수정하지 않는다.
+    // Save wall data before scenery placement can remove it; the query phase must not edit the map.
     function rememberPlacementWalls(a,tile){
         placementWalls={key:placementKey(a),walls:tile.elements.filter(function(p){return p.type==="wall";}).map(function(p){
             return {object:p.object,baseZ:p.baseZ,clearanceZ:p.clearanceZ,direction:p.direction,slope:p.slope,
@@ -1242,7 +1242,7 @@ var PicnicTable = (function () {
                 occupiedQuadrants:p.occupiedQuadrants,isGhost:p.isGhost,isHidden:p.isHidden,bannerText:p.bannerText};
         })};
     }
-    // 벽과 울타리는 설치 장애물에서 제외하고 엔진이 지운 조각만 같은 위치·색상으로 복원한다.
+    // Allow walls and fences during placement, then restore only pieces the engine removed.
     function restorePlacementWalls(a){
         var saved=placementWalls;placementWalls=null;
         if(!saved||saved.key!==placementKey(a))return;
@@ -1255,7 +1255,7 @@ var PicnicTable = (function () {
             p.primaryColour=w.primaryColour;p.secondaryColour=w.secondaryColour;p.tertiaryColour=w.tertiaryColour;
             p.occupiedQuadrants=w.occupiedQuadrants;p.isGhost=w.isGhost;
             if(w.bannerText!==null)p.bannerText=w.bannerText;
-            // 숨김 표시는 요소 참조를 바꿀 수 있으므로 모든 속성을 복원한 다음 설정한다.
+            // Restore all properties before hiding, since hiding can invalidate element references.
             if(w.isHidden)p.isHidden=true;
         });
     }
@@ -1269,7 +1269,7 @@ var PicnicTable = (function () {
             var t=pathFor(a);if(!t){reject(e,"Use a flat regular path, or owned flat ground or a floor platform beside one at the same height.");return;}
             var p=parts(t,false);
             if(p.base&&(p.base.isQueue||p.base.slopeDirection!==null)){reject(e,"Use a flat, regular footpath.");return;}
-            // 기존 보도 시설은 실제 설치 때 교체하되 미리보기는 기본 벤치처럼 점유된 칸에 남기지 않는다.
+            // Replace path items on placement, but leave occupied tiles free of previews.
             if(ghost&&pathItemOccupied(p)){reject(e,"An item is already placed here.");return;}
             var occupied=(p.base&&p.base.isBlockedByVehicle)||p.tile.elements.some(function(item){
                 if(item.isGhost||item.type==="surface"||item.type==="wall")return false;
@@ -1288,7 +1288,7 @@ var PicnicTable = (function () {
     function attach(e){
         var a=e.args,t=pathFor(a),ghost=!!(a.flags&GHOST),variant=placementVariant(a);if(!t||variant<0)return;
         var nativeZ=e.result.position&&e.result.position.z;
-        // 자동 높이가 지면을 택했으면 방금 추가된 조각만 처리하여 아래층의 기존 테이블을 보존한다.
+        // If auto-height picked ground level, process only the new pieces and preserve the existing lower table.
         if(typeof nativeZ==="number"&&nativeZ!==t.z){
             var tile=map.getTile(t.x,t.y),handled={};
             for(var index=tile.numElements-1;index>=0;index--){var part=tile.getElement(index);
@@ -1296,7 +1296,7 @@ var PicnicTable = (function () {
                 var sequence=part.sequence;
                 if(sequence<0||sequence>=ROOT_LIFTS.length||part.baseZ!==nativeZ+ROOT_LIFTS[sequence]||handled[sequence])continue;
                 handled[sequence]=true;
-                // 미리보기의 원래 네 조각은 숨겨서 게임이 원래 높이에서 정상 취소할 수 있게 남긴다.
+                // Hide the four original preview pieces so the game can cancel them at the original height.
                 if(ghost)part.isHidden=true;else tile.removeElement(index);
             }
         }
@@ -1311,7 +1311,7 @@ var PicnicTable = (function () {
         if(same&&e.result.cost){refundDue+=e.result.cost;requestRefund();}
         if(!same)interruptTable(t,function(){ensureSeat(t,false);save();});
     }
-    // 길을 새로 그릴 때 엔진이 좌석 보도로 자동 연결한 방향도 새 연결로 기록한다.
+    // Record edges the engine auto-connects to seat paths when a new path is drawn.
     function adoptPathLinks(a){
         var before=pathPlacement;pathPlacement=null;
         var site={x:Math.floor(a.x/32),y:Math.floor(a.y/32),z:a.z};
@@ -1341,7 +1341,7 @@ var PicnicTable = (function () {
                 if(multiplayer()){if(e.args.type===0)pickups[e.args.playerId]=e.args.id;else delete pickups[e.args.playerId];}
             }
             var a=e.args,ghost=!!(a.flags&GHOST);
-            // 커서 이동은 임시 가구만 붙이거나 정리하고 실제 설치와 철거에만 전체 갱신을 수행한다.
+            // Cursor movement only changes previews; refresh the full state on placement and removal.
             if(ghost){
                 if(e.action==="largesceneryplace"&&placementVariant(a)>=0){attach(e);reconcilePreviews();}
                 else if(e.action==="largesceneryremove"&&previews.length)reconcilePreviews();
@@ -1359,7 +1359,7 @@ var PicnicTable = (function () {
                 var t=tables.filter(function(t){return t.x===Math.floor(a.x/32)&&t.y===Math.floor(a.y/32)&&t.z===a.z;})[0];
                 if(t){
                     if(internalInterrupts[key(t)])return;
-                    // 보도 삭제와 다른 보도 시설로 교체하는 동작도 기본 벤치처럼 전체 테이블을 함께 정리한다.
+                    // Removing the path or replacing the path item also clears the table, like a native bench.
                     cleanupTable(t);reconcile();save();return;
                 }
             }
@@ -1377,10 +1377,10 @@ var PicnicTable = (function () {
     }
     function main(){
         var storage=context.getParkStorage("Picnic Table 4");
-        // 초기화도 공유 액션에서 수행하여 서버 시작과 일시 정지 공원에서 같은 변경 순서를 보장한다.
+        // Initialize through a shared action to keep server startup and paused parks in sync.
         context.registerAction("picnic-table-init",hostQuery,function(e){
             if(!ready)initialise();else {loadObjects();flushEvents();retireAllocator();reconcile();retireAlternateMarkers();save();snapshot();}
-            // 정의 로드가 기본 연구 진행률을 초기화하므로 서버가 준비 직전에 기록한 진행률로 되돌린다.
+            // Loading definitions resets native research progress; restore the value recorded before setup.
             if(e.args.research){park.research.stage=e.args.research.stage;park.research.progress=e.args.research.progress;}
             return {cost:0};
         });
@@ -1407,7 +1407,7 @@ var PicnicTable = (function () {
             if(!ready)return;
             onQuery(e);
         });
-        // 액션 알림은 멀티에서 읽기 전용이다. 실제 지도 변경은 다음 공유 틱 또는 서버의 즉시 처리 액션으로 넘긴다.
+        // Multiplayer action notifications are read-only. Defer edits to the next shared tick or an immediate server action.
         context.subscribe("action.execute",function(e){
             if(!ready||e.result.error)return;
             if(!multiplayer()){onExecute(e);return;}
@@ -1427,7 +1427,7 @@ var PicnicTable = (function () {
             events.push({kind:"resize",args:JSON.parse(JSON.stringify(a))});snapshot();requestFlush();
         });
         context.subscribe("map.save",function(){if(ready){sharedClock();dirty=true;save();snapshot();}});
-        // 싱글 공원을 열어 두고 방을 만든 경우도 첫 참가자가 목록을 받기 전에 같은 준비를 거친다.
+        // When a single-player park becomes a server, prepare objects before the first client receives the list.
         context.subscribe("network.authenticate",function(e){if(network.mode==="server"&&!prepareHostObjects())e.cancel=true;});
         if(multiplayer()){
             prepareHostObjects();
